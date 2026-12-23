@@ -10,6 +10,9 @@ import java.net.URL
 import java.text.Normalizer
 import java.time.LocalDate
 import java.time.ZoneId
+import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 class AlertsWorker(
     appContext: Context,
@@ -19,7 +22,7 @@ class AlertsWorker(
     companion object {
         private val ANM_FEEDS = listOf(
             "https://news.google.com/rss/search?q=site%3Aanm.it%2Fs%2Fnotizia-home%20(ANM%20OR%20Napoli)%20(metro%20OR%20funicolare)%20(guasto%20OR%20sospes%20OR%20interruzion%20OR%20ripristin%20OR%20sciopero)&hl=it&gl=IT&ceid=IT:it",
-            "https://news.google.com/rss/search?q=site%3Ax.com%2Fanmnapoli%20(ANM%20OR%20Napoli)%20(metro%20OR%20funicolare%20OR%20sciopero%20OR%20sospesa%20OR%20guasto)&hl=it&gl=IT&ceid=IT:it",
+            "https://news.google.com/rss/search?q=site%3Ax.com%2Fanmnapoli%20(ANM%20OR%20Napoli)%20(metro%20OR%20funicolare)%20(sciopero%20OR%20sospesa%20OR%20guasto)&hl=it&gl=IT&ceid=IT:it",
             "https://www.bing.com/news/search?q=ANM+Napoli+metro+funicolare+guasto+sospesa+interruzione+ripristino+sciopero&format=rss"
         )
         private const val MIT_URL = "https://scioperi.mit.gov.it/mit2/public/scioperi?embed=true"
@@ -67,19 +70,42 @@ class AlertsWorker(
                 .trim()
         }
 
+        private fun decodeHtmlEntities(input: String): String {
+            var s = input
+            repeat(3) {
+                s = s
+                    .replace("&amp;", "&")
+                    .replace("&lt;", "<")
+                    .replace("&gt;", ">")
+                    .replace("&quot;", "\"")
+                    .replace("&#39;", "'")
+                    .replace("&apos;", "'")
+                    .replace("&nbsp;", " ")
+                    .replace(Regex("&#(\\d+);")) { m ->
+                        val code = m.groupValues[1].toIntOrNull()
+                        if (code != null && code in 32..0x10FFFF) code.toChar().toString() else " "
+                    }
+                    .replace(Regex("&#x([0-9a-fA-F]+);")) { m ->
+                        val code = m.groupValues[1].toIntOrNull(16)
+                        if (code != null && code in 32..0x10FFFF) code.toChar().toString() else " "
+                    }
+            }
+            return s
+        }
+
         private fun htmlToText(html: String): String {
-            return html
+            val decoded = decodeHtmlEntities(html)
+            return decoded
                 .replace(Regex("<script\\b[^>]*>[\\s\\S]*?</script>", RegexOption.IGNORE_CASE), " ")
                 .replace(Regex("<style\\b[^>]*>[\\s\\S]*?</style>", RegexOption.IGNORE_CASE), " ")
                 .replace(Regex("<br\\s*/?>", RegexOption.IGNORE_CASE), "\n")
                 .replace(Regex("</(?:p|div|li|tr|h[1-6])\\s*>", RegexOption.IGNORE_CASE), "\n")
-                .replace(Regex("<[^>]+>"), " ")
-                .replace("&nbsp;", " ")
-                .replace("&amp;", "&")
-                .replace("&lt;", "<")
-                .replace("&gt;", ">")
-                .replace("&quot;", "\"")
-                .replace("&#39;", "'")
+                .replace(Regex("<[^>]*>?", RegexOption.IGNORE_CASE), " ")
+                .replace(Regex("<[^>]+"), " ")
+                .replace(Regex("(?i)font\\s+color\\s*=\\s*[\"']?[^\"'\\s>]+"), " ")
+                .replace(Regex("(?i)href\\s*=\\s*[\"']?[^\"'\\s>]+"), " ")
+                .replace(Regex("(?i)\\b(?:style|class)\\s*=\\s*[\"'][^\"']*[\"']"), " ")
+                .replace(Regex("&[a-zA-Z0-9#]+;?"), " ")
                 .replace(Regex("[\\t\\r ]+"), " ")
                 .replace(Regex("\\n\\s*"), "\n")
                 .trim()
@@ -94,6 +120,18 @@ class AlertsWorker(
                 ?: ""
         }
 
+        private fun formatRssDate(raw: String): String {
+            val cleaned = raw.trim()
+            if (cleaned.isBlank()) return ""
+            return try {
+                val zdt = ZonedDateTime.parse(cleaned, DateTimeFormatter.RFC_1123_DATE_TIME)
+                zdt.withZoneSameInstant(ZoneId.of("Europe/Rome"))
+                    .format(DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm", Locale.ITALY))
+            } catch (_: Exception) {
+                cleaned
+            }
+        }
+
         private fun parseAnmRss(xml: String): List<TransportAlert> {
             val items = Regex("<item(?:\\s[^>]*)?>([\\s\\S]*?)</item\\s*>", RegexOption.IGNORE_CASE)
                 .findAll(xml)
@@ -102,6 +140,9 @@ class AlertsWorker(
             for (item in items) {
                 val titleRaw = htmlToText(xmlTag(item, "title"))
                 val descRaw = htmlToText(xmlTag(item, "description"))
+                val linkRaw = decodeHtmlEntities(xmlTag(item, "link")).trim()
+                val pubDateRaw = formatRssDate(xmlTag(item, "pubDate"))
+
                 val text = listOf(titleRaw, descRaw).filter { it.isNotBlank() }.joinToString(" · ")
                 val n = normalize(text)
                 if (n.isBlank()) continue
@@ -142,7 +183,9 @@ class AlertsWorker(
                         title = title,
                         message = text.take(500),
                         status = if (resolved) "risolto" else "in-corso",
-                        source = "ANM / Rassegna stampa"
+                        source = "ANM / Rassegna stampa",
+                        sourceUrl = linkRaw,
+                        publishedAt = pubDateRaw
                     )
                 )
             }
@@ -165,6 +208,7 @@ class AlertsWorker(
         private fun parseMitHtml(html: String): List<TransportAlert> {
             val today = LocalDate.now(ZoneId.of("Europe/Rome"))
             val maxDate = today.plusDays(60)
+            val dateFmt = DateTimeFormatter.ofPattern("dd/MM/yyyy", Locale.ITALY)
             val rows = Regex("<tr\\b[^>]*>([\\s\\S]*?)</tr>", RegexOption.IGNORE_CASE)
                 .findAll(html)
                 .map { m ->
@@ -195,7 +239,9 @@ class AlertsWorker(
                         title = if (n.contains("anm")) "Sciopero · ANM" else "Sciopero · TPL",
                         message = rowText.take(500),
                         status = status,
-                        source = "MIT · fonte ufficiale"
+                        source = "MIT · fonte ufficiale",
+                        sourceUrl = MIT_URL,
+                        publishedAt = date.format(dateFmt)
                     )
                 )
             }
@@ -205,6 +251,7 @@ class AlertsWorker(
         private fun parseScioperoNet(html: String): List<TransportAlert> {
             val today = LocalDate.now(ZoneId.of("Europe/Rome"))
             val maxDate = today.plusDays(60)
+            val dateFmt = DateTimeFormatter.ofPattern("dd/MM/yyyy", Locale.ITALY)
             val lines = htmlToText(html).split("\n").map { it.trim() }.filter { it.isNotBlank() }
             val results = mutableListOf<TransportAlert>()
             for (i in lines.indices) {
@@ -221,7 +268,9 @@ class AlertsWorker(
                         title = if (n.contains("anm")) "Sciopero · ANM" else "Sciopero · TPL",
                         message = block.take(500),
                         status = status,
-                        source = "Sciopero.net"
+                        source = "Sciopero.net",
+                        sourceUrl = SCIOPERO_TPL_URL,
+                        publishedAt = date.format(dateFmt)
                     )
                 )
             }
