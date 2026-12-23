@@ -48,7 +48,9 @@ class AlertsWorker(
                     emptyList()
                 }
             }
-            return (anm + mit).distinctBy { it.id }
+            return (anm + mit)
+                .distinctBy { it.id }
+                .sortedByDescending { it.publishedTimestamp }
         }
 
         private fun httpGet(urlStr: String): String {
@@ -120,15 +122,16 @@ class AlertsWorker(
                 ?: ""
         }
 
-        private fun formatRssDate(raw: String): String {
+        private fun parseRssDate(raw: String): Pair<String, Long> {
             val cleaned = raw.trim()
-            if (cleaned.isBlank()) return ""
+            if (cleaned.isBlank()) return "" to 0L
             return try {
                 val zdt = ZonedDateTime.parse(cleaned, DateTimeFormatter.RFC_1123_DATE_TIME)
-                zdt.withZoneSameInstant(ZoneId.of("Europe/Rome"))
-                    .format(DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm", Locale.ITALY))
+                    .withZoneSameInstant(ZoneId.of("Europe/Rome"))
+                val formatted = zdt.format(DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm", Locale.ITALY))
+                formatted to zdt.toInstant().toEpochMilli()
             } catch (_: Exception) {
-                cleaned
+                cleaned to 0L
             }
         }
 
@@ -141,7 +144,7 @@ class AlertsWorker(
                 val titleRaw = htmlToText(xmlTag(item, "title"))
                 val descRaw = htmlToText(xmlTag(item, "description"))
                 val linkRaw = decodeHtmlEntities(xmlTag(item, "link")).trim()
-                val pubDateRaw = formatRssDate(xmlTag(item, "pubDate"))
+                val (pubDateStr, pubTs) = parseRssDate(xmlTag(item, "pubDate"))
 
                 val text = listOf(titleRaw, descRaw).filter { it.isNotBlank() }.joinToString(" · ")
                 val n = normalize(text)
@@ -171,7 +174,7 @@ class AlertsWorker(
                         else -> "Funicolari"
                     }
                     else -> {
-                        val line = Regex("line[ae]\\s*([16])\\b").find(n)?.groupValues?.get(1)
+                        val line = Regex("line[ae]\\s*([126])\\b").find(n)?.groupValues?.get(1)
                         if (line != null) "Metro Linea $line" else "Metro"
                     }
                 }
@@ -185,7 +188,9 @@ class AlertsWorker(
                         status = if (resolved) "risolto" else "in-corso",
                         source = "ANM / Rassegna stampa",
                         sourceUrl = linkRaw,
-                        publishedAt = pubDateRaw
+                        publishedAt = pubDateStr,
+                        eventDate = "",
+                        publishedTimestamp = pubTs
                     )
                 )
             }
@@ -206,7 +211,8 @@ class AlertsWorker(
         }
 
         private fun parseMitHtml(html: String): List<TransportAlert> {
-            val today = LocalDate.now(ZoneId.of("Europe/Rome"))
+            val zone = ZoneId.of("Europe/Rome")
+            val today = LocalDate.now(zone)
             val maxDate = today.plusDays(60)
             val dateFmt = DateTimeFormatter.ofPattern("dd/MM/yyyy", Locale.ITALY)
             val rows = Regex("<tr\\b[^>]*>([\\s\\S]*?)</tr>", RegexOption.IGNORE_CASE)
@@ -232,6 +238,7 @@ class AlertsWorker(
                 if (!(areaNaples && isTpl || nationwide || n.contains("anm"))) continue
 
                 val status = if (date.isAfter(today)) "programmato" else "in-corso"
+                val ts = date.atStartOfDay(zone).toInstant().toEpochMilli()
                 results.add(
                     TransportAlert(
                         id = "mit-$date-${rowText.hashCode()}",
@@ -241,7 +248,9 @@ class AlertsWorker(
                         status = status,
                         source = "MIT · fonte ufficiale",
                         sourceUrl = MIT_URL,
-                        publishedAt = date.format(dateFmt)
+                        publishedAt = "",
+                        eventDate = date.format(dateFmt),
+                        publishedTimestamp = ts
                     )
                 )
             }
@@ -249,7 +258,8 @@ class AlertsWorker(
         }
 
         private fun parseScioperoNet(html: String): List<TransportAlert> {
-            val today = LocalDate.now(ZoneId.of("Europe/Rome"))
+            val zone = ZoneId.of("Europe/Rome")
+            val today = LocalDate.now(zone)
             val maxDate = today.plusDays(60)
             val dateFmt = DateTimeFormatter.ofPattern("dd/MM/yyyy", Locale.ITALY)
             val lines = htmlToText(html).split("\n").map { it.trim() }.filter { it.isNotBlank() }
@@ -261,6 +271,7 @@ class AlertsWorker(
                 val n = normalize(block)
                 if (!Regex("napoli|campania|\\banm\\b|nazional").containsMatchIn(n)) continue
                 val status = if (date.isAfter(today)) "programmato" else "in-corso"
+                val ts = date.atStartOfDay(zone).toInstant().toEpochMilli()
                 results.add(
                     TransportAlert(
                         id = "snet-$date-${block.hashCode()}",
@@ -270,7 +281,9 @@ class AlertsWorker(
                         status = status,
                         source = "Sciopero.net",
                         sourceUrl = SCIOPERO_TPL_URL,
-                        publishedAt = date.format(dateFmt)
+                        publishedAt = "",
+                        eventDate = date.format(dateFmt),
+                        publishedTimestamp = ts
                     )
                 )
             }
