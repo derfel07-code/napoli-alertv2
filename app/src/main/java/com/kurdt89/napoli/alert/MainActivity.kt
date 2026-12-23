@@ -30,6 +30,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.Color as ComposeColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
@@ -45,6 +46,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import org.osmdroid.config.Configuration
+import org.osmdroid.events.MapListener
+import org.osmdroid.events.ScrollEvent
+import org.osmdroid.events.ZoomEvent
 import org.osmdroid.tileprovider.tilesource.TileSourceFactory
 import org.osmdroid.util.GeoPoint
 import org.osmdroid.views.MapView
@@ -55,6 +59,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.TimeUnit
 import java.util.zip.ZipInputStream
+import kotlin.math.roundToInt
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -153,20 +158,31 @@ fun NapoliAlertApp() {
     var refreshMenuExpanded by remember { mutableStateOf(false) }
 
     var buses by remember { mutableStateOf<List<LiveBus>>(emptyList()) }
-    var routesMap by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+    var routesMap by remember { mutableStateOf>(emptyMap()) }
     var onlyFavoritesBus by remember { mutableStateOf(false) }
+    var mapZoomLevel by remember { mutableStateOf(13.5) }
 
     var alerts by remember { mutableStateOf<List<TransportAlert>>(emptyList()) }
     var alertsStatus by remember { mutableStateOf("Tocca Aggiorna per controllare") }
+    var alertSearchQuery by remember { mutableStateOf("") }
 
     var userLocation by remember { mutableStateOf<GeoPoint?>(null) }
     var hasLocationPerm by remember { mutableStateOf(false) }
 
-    val blueDotIcon = remember { createBlueDotDrawable(context) }
-    val metroL1Icon = remember { createStationDrawable(context, "M1", Color.rgb(211, 47, 47)) }
-    val metroL2Icon = remember { createStationDrawable(context, "M2", Color.rgb(25, 118, 210)) }
-    val metroL6Icon = remember { createStationDrawable(context, "M6", Color.rgb(0, 121, 107)) }
-    val funicularIcon = remember { createStationDrawable(context, "F", Color.rgb(245, 124, 0)) }
+    // Calcolo scala icone in base allo zoom della mappa (leggermente più grandi e reattive allo zoom)
+    val zoomScale = remember(mapZoomLevel) {
+        (0.75 + (mapZoomLevel - 11.0) * 0.14).coerceIn(0.65, 1.45)
+    }
+    val busIconSize = (48 * zoomScale).roundToInt()
+    val stationIconSize = (52 * zoomScale).roundToInt()
+    val gpsIconSize = (64 * zoomScale).roundToInt()
+
+    val blueDotIcon = remember(gpsIconSize) { createBlueDotDrawable(context, gpsIconSize) }
+    val busArrowIcon = remember(busIconSize) { createBusArrowDrawable(context, busIconSize) }
+    val metroL1Icon = remember(stationIconSize) { createStationDrawable(context, "M1", Color.rgb(211, 47, 47), stationIconSize) }
+    val metroL2Icon = remember(stationIconSize) { createStationDrawable(context, "M2", Color.rgb(25, 118, 210), stationIconSize) }
+    val metroL6Icon = remember(stationIconSize) { createStationDrawable(context, "M6", Color.rgb(0, 121, 107), stationIconSize) }
+    val funicularIcon = remember(stationIconSize) { createStationDrawable(context, "F", Color.rgb(245, 124, 0), stationIconSize) }
 
     val permsLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -211,7 +227,6 @@ fun NapoliAlertApp() {
         if (needed.isNotEmpty()) permsLauncher.launch(needed.toTypedArray())
     }
 
-    // Refresh automatico della mappa in base al timing selezionato nelle Impostazioni (15s, 30s, 45s, 60s)
     LaunchedEffect(refreshSeconds, gpsEnabled, hasLocationPerm) {
         while (true) {
             reloadBusesSuspend()
@@ -235,6 +250,22 @@ fun NapoliAlertApp() {
             }
         } else {
             buses
+        }
+    }
+
+    val filteredAlerts = remember(alerts, alertSearchQuery) {
+        val sorted = alerts.sortedByDescending { it.publishedTimestamp }
+        val q = alertSearchQuery.trim().lowercase()
+        if (q.isEmpty()) {
+            sorted
+        } else {
+            sorted.filter { a ->
+                a.title.lowercase().contains(q) ||
+                    a.message.lowercase().contains(q) ||
+                    a.source.lowercase().contains(q) ||
+                    a.eventDate.lowercase().contains(q) ||
+                    a.publishedAt.lowercase().contains(q)
+            }
         }
     }
 
@@ -266,21 +297,18 @@ fun NapoliAlertApp() {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 6.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                                .padding(horizontal = 16.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.End,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "${shownBuses.size} pullman mostrati (su ${buses.size}) · refresh ${refreshSeconds}s",
-                                style = MaterialTheme.typography.bodySmall
+                                text = "Preferiti",
+                                color = ComposeColor(0xFF1565C0),
+                                fontWeight = FontWeight.Bold,
+                                style = MaterialTheme.typography.titleSmall
                             )
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Text("Solo preferiti", style = MaterialTheme.typography.bodySmall)
-                                Switch(checked = onlyFavoritesBus, onCheckedChange = { onlyFavoritesBus = it })
-                            }
+                            Spacer(Modifier.width(10.dp))
+                            Switch(checked = onlyFavoritesBus, onCheckedChange = { onlyFavoritesBus = it })
                         }
                     }
 
@@ -296,8 +324,18 @@ fun NapoliAlertApp() {
                                 MapView(ctx).apply {
                                     setTileSource(TileSourceFactory.MAPNIK)
                                     setMultiTouchControls(true)
-                                    controller.setZoom(13.5)
+                                    controller.setZoom(mapZoomLevel)
                                     controller.setCenter(center)
+                                    addMapListener(object : MapListener {
+                                        override fun onScroll(event: ScrollEvent?): Boolean = false
+                                        override fun onZoom(event: ZoomEvent?): Boolean {
+                                            val z = event?.zoomLevel ?: zoomLevelDouble
+                                            if (kotlin.math.abs(z - mapZoomLevel) >= 0.25) {
+                                                mapZoomLevel = z
+                                            }
+                                            return false
+                                        }
+                                    })
                                 }
                             },
                             update = { mapView ->
@@ -320,7 +358,7 @@ fun NapoliAlertApp() {
                                     mapView.overlays.add(stMarker)
                                 }
 
-                                // Puntino blu posizione utente (solo se GPS attivo nelle impostazioni)
+                                // Puntino blu posizione utente
                                 if (gpsEnabled) {
                                     userLocation?.let { loc ->
                                         val me = Marker(mapView).apply {
@@ -333,14 +371,14 @@ fun NapoliAlertApp() {
                                     }
                                 }
 
-                                // Pullman con freccia direzionale e senza matricola
+                                // Pullman con freccia direzionale scalata allo zoom
                                 shownBuses.forEach { bus ->
                                     val busLabel = bus.routeName.ifBlank { bus.routeId.ifBlank { "?" } }
                                     val marker = Marker(mapView).apply {
                                         position = GeoPoint(bus.lat, bus.lon)
                                         title = "Linea $busLabel"
                                         snippet = "Aggiornato ${bus.ageSeconds}s fa"
-                                        icon = createBusArrowDrawable(context)
+                                        icon = busArrowIcon
                                         rotation = bus.bearing
                                         setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
                                     }
@@ -368,13 +406,27 @@ fun NapoliAlertApp() {
                                 }
                             }) { Text("Aggiorna") }
                         }
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedTextField(
+                            value = alertSearchQuery,
+                            onValueChange = { alertSearchQuery = it },
+                            label = { Text("Filtra per parola chiave (es. sciopero, Linea 1)") },
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = true,
+                            trailingIcon = {
+                                if (alertSearchQuery.isNotEmpty()) {
+                                    TextButton(onClick = { alertSearchQuery = "" }) {
+                                        Text("×")
+                                    }
+                                }
+                            }
+                        )
                         Spacer(Modifier.height(10.dp))
                         LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            items(alerts, key = { it.id }) { alert ->
+                            items(filteredAlerts, key = { it.id }) { alert ->
                                 val cleanUrl = alert.sourceUrl.trim()
                                 val hasUrl = cleanUrl.startsWith("http://") || cleanUrl.startsWith("https://")
                                 val cleanMessage = stripUrlsAndHtml(alert.message)
-                                val displayDate = alert.publishedAt.ifBlank { extractDateFromText(alert.message) }
 
                                 Card(modifier = Modifier.fillMaxWidth()) {
                                     Column(modifier = Modifier.padding(14.dp)) {
@@ -394,10 +446,19 @@ fun NapoliAlertApp() {
                                                 Modifier
                                             }
                                         )
-                                        if (displayDate.isNotBlank()) {
+                                        if (alert.eventDate.isNotBlank()) {
                                             Spacer(Modifier.height(2.dp))
                                             Text(
-                                                text = "Pubblicato: $displayDate",
+                                                text = "Data sciopero: ${alert.eventDate}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = ComposeColor(0xFFC62828)
+                                            )
+                                        }
+                                        if (alert.publishedAt.isNotBlank()) {
+                                            Spacer(Modifier.height(2.dp))
+                                            Text(
+                                                text = "Pubblicato: ${alert.publishedAt}",
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
@@ -587,13 +648,8 @@ private fun stripUrlsAndHtml(text: String): String {
         .trim()
 }
 
-private fun extractDateFromText(text: String): String {
-    val dateRegex = Regex("\\b\\d{1,2}[/-]\\d{1,2}[/-]\\d{2,4}\\b")
-    return dateRegex.find(text)?.value.orEmpty()
-}
-
-private fun createBlueDotDrawable(context: Context): Drawable {
-    val size = 56
+private fun createBlueDotDrawable(context: Context, sizePx: Int): Drawable {
+    val size = sizePx.coerceAtLeast(28)
     val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(bmp)
     val paint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -612,29 +668,30 @@ private fun createBlueDotDrawable(context: Context): Drawable {
     return BitmapDrawable(context.resources, bmp)
 }
 
-private fun createBusArrowDrawable(context: Context): Drawable {
-    val size = 40
+private fun createBusArrowDrawable(context: Context, sizePx: Int): Drawable {
+    val size = sizePx.coerceAtLeast(24)
     val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(bmp)
     val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     val cx = size / 2f
     val cy = size / 2f
+    val r = size * 0.42f
 
     paint.color = Color.rgb(21, 101, 192)
-    canvas.drawCircle(cx, cy, size * 0.42f, paint)
+    canvas.drawCircle(cx, cy, r, paint)
 
     paint.style = Paint.Style.STROKE
-    paint.strokeWidth = 3f
+    paint.strokeWidth = (size * 0.075f).coerceAtLeast(2f)
     paint.color = Color.WHITE
-    canvas.drawCircle(cx, cy, size * 0.42f, paint)
+    canvas.drawCircle(cx, cy, r, paint)
 
     paint.style = Paint.Style.FILL
     paint.color = Color.WHITE
     val path = Path().apply {
-        moveTo(cx, cy - 11f)
-        lineTo(cx + 8f, cy + 8f)
-        lineTo(cx, cy + 3f)
-        lineTo(cx - 8f, cy + 8f)
+        moveTo(cx, cy - size * 0.28f)
+        lineTo(cx + size * 0.20f, cy + size * 0.20f)
+        lineTo(cx, cy + size * 0.08f)
+        lineTo(cx - size * 0.20f, cy + size * 0.20f)
         close()
     }
     canvas.drawPath(path, paint)
@@ -642,25 +699,26 @@ private fun createBusArrowDrawable(context: Context): Drawable {
     return BitmapDrawable(context.resources, bmp)
 }
 
-private fun createStationDrawable(context: Context, label: String, bgColor: Int): Drawable {
-    val size = 44
+private fun createStationDrawable(context: Context, label: String, bgColor: Int, sizePx: Int): Drawable {
+    val size = sizePx.coerceAtLeast(26)
     val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(bmp)
     val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     val cx = size / 2f
     val cy = size / 2f
+    val r = size * 0.44f
 
     paint.color = bgColor
-    canvas.drawCircle(cx, cy, size * 0.44f, paint)
+    canvas.drawCircle(cx, cy, r, paint)
 
     paint.style = Paint.Style.STROKE
-    paint.strokeWidth = 3f
+    paint.strokeWidth = (size * 0.07f).coerceAtLeast(2f)
     paint.color = Color.WHITE
-    canvas.drawCircle(cx, cy, size * 0.44f, paint)
+    canvas.drawCircle(cx, cy, r, paint)
 
     paint.style = Paint.Style.FILL
     paint.color = Color.WHITE
-    paint.textSize = if (label.length > 1) 17f else 22f
+    paint.textSize = if (label.length > 1) size * 0.39f else size * 0.50f
     paint.textAlign = Paint.Align.CENTER
     paint.isFakeBoldText = true
     val yOffset = (paint.descent() + paint.ascent()) / 2f
