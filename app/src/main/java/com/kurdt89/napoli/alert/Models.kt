@@ -31,5 +31,7 @@ data class TransportAlert(
     val status: String,
     val source: String,
     val sourceUrl: String = "",
-    val publishedAt: String = ""
+    val publishedAt: String = "",
+    val eventDate: String = "",
+    val publishedTimestamp: Long = 0L
 )
