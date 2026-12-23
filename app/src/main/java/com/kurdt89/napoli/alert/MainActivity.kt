@@ -26,15 +26,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableDoubleStateOf
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -348,79 +340,4 @@ fun NapoliAlertApp() {
                                     val stMarker = Marker(mapView).apply {
                                         position = GeoPoint(st.lat, st.lon)
                                         title = st.name
-                                        snippet = st.info
-                                        icon = when (st.kind) {
-                                            StationKind.METRO_L1 -> metroL1Icon
-                                            StationKind.METRO_L2 -> metroL2Icon
-                                            StationKind.METRO_L6 -> metroL6Icon
-                                            StationKind.FUNICULAR -> funicularIcon
-                                        }
-                                        setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
-                                    }
-                                    mapView.overlays.add(stMarker)
-                                }
-
-                                if (gpsEnabled) {
-                                    userLocation?.let { loc ->
-                                        val me = Marker(mapView).apply {
-                                            position = loc
-                                            title = "La tua posizione"
-                                            icon = blueDotIcon
-                                            setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
-                                        }
-                                        mapView.overlays.add(me)
-                                    }
-                                }
-
-                                shownBuses.forEach { bus ->
-                                    val busLabel = bus.routeName.ifBlank { bus.routeId.ifBlank { "?" } }
-                                    val marker = Marker(mapView).apply {
-                                        position = GeoPoint(bus.lat, bus.lon)
-                                        title = "Linea \$busLabel"
-                                        snippet = "Aggiornato \${bus.ageSeconds}s fa"
-                                        icon = busArrowIcon
-                                        rotation = bus.bearing
-                                        setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
-                                    }
-                                    mapView.overlays.add(marker)
-                                }
-                                mapView.invalidate()
-                            }
-                        )
-                    }
-                }
-
-                1 -> {
-                    Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(alertsStatus, style = MaterialTheme.typography.bodySmall)
-                            Button(onClick = {
-                                scope.launch {
-                                    alertsStatus = "Controllo avvisi…"
-                                    alerts = withContext(Dispatchers.IO) { AlertsWorker.fetchAllAlerts() }
-                                    alertsStatus = "\${alerts.size} avvisi trovati"
-                                }
-                            }) { Text("Aggiorna") }
-                        }
-                        Spacer(Modifier.height(8.dp))
-                        OutlinedTextField(
-                            value = alertSearchQuery,
-                            onValueChange = { alertSearchQuery = it },
-                            label = { Text("Filtra per parola chiave (es. sciopero, Linea 1)") },
-                            modifier = Modifier.fillMaxWidth(),
-                            singleLine = true,
-                            trailingIcon = {
-                                if (alertSearchQuery.isNotEmpty()) {
-                                    TextButton(onClick = { alertSearchQuery = "" }) {
-                                        Text("×")
-                                    }
-                                }
-                            }
-                        )
-                        Spacer(Modifier.height(10.dp))
-                        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            items(filteredAlerts,
+                                        snippet =
