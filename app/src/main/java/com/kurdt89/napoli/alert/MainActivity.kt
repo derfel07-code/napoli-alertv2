@@ -59,6 +59,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.TimeUnit
 import java.util.zip.ZipInputStream
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 class MainActivity : ComponentActivity() {
@@ -103,7 +104,6 @@ private data class FixedStation(
 )
 
 private val NAPLES_STATIONS = listOf(
-    // Metro Linea 1 (principali)
     FixedStation("Metro Garibaldi", "Linea 1 · orari live non disponibili via API", 40.8528, 14.2722, StationKind.METRO_L1),
     FixedStation("Metro Duomo", "Linea 1 · orari live non disponibili via API", 40.8469, 14.2602, StationKind.METRO_L1),
     FixedStation("Metro Università", "Linea 1 · orari live non disponibili via API", 40.8439, 14.2547, StationKind.METRO_L1),
@@ -114,7 +114,6 @@ private val NAPLES_STATIONS = listOf(
     FixedStation("Metro Materdei", "Linea 1 · orari live non disponibili via API", 40.8594, 14.2463, StationKind.METRO_L1),
     FixedStation("Metro Vanvitelli", "Linea 1 · orari live non disponibili via API", 40.8442, 14.2314, StationKind.METRO_L1),
     FixedStation("Metro Medaglie d'Oro", "Linea 1 · orari live non disponibili via API", 40.8473, 14.2281, StationKind.METRO_L1),
-    // Metro Linea 2 (Trenitalia)
     FixedStation("Pozzuoli Solfatara", "Linea 2 · orari live non disponibili via API", 40.8318, 14.1243, StationKind.METRO_L2),
     FixedStation("Bagnoli - Agnano Terme", "Linea 2 · orari live non disponibili via API", 40.8169, 14.1656, StationKind.METRO_L2),
     FixedStation("Cavalleggeri Aosta", "Linea 2 · orari live non disponibili via API", 40.8185, 14.1818, StationKind.METRO_L2),
@@ -127,11 +126,9 @@ private val NAPLES_STATIONS = listOf(
     FixedStation("Napoli Piazza Garibaldi (L2)", "Linea 2 · orari live non disponibili via API", 40.8529, 14.2720, StationKind.METRO_L2),
     FixedStation("Napoli Gianturco", "Linea 2 · orari live non disponibili via API", 40.8562, 14.2932, StationKind.METRO_L2),
     FixedStation("Napoli San Giovanni - Barra", "Linea 2 · orari live non disponibili via API", 40.8336, 14.3168, StationKind.METRO_L2),
-    // Metro Linea 6
     FixedStation("Metro Chiaia", "Linea 6 · orari live non disponibili via API", 40.8358, 14.2454, StationKind.METRO_L6),
     FixedStation("Metro Mergellina (L6)", "Linea 6 · orari live non disponibili via API", 40.8294, 14.2189, StationKind.METRO_L6),
     FixedStation("Metro Mostra", "Linea 6 · orari live non disponibili via API", 40.8256, 14.1872, StationKind.METRO_L6),
-    // Funicolari
     FixedStation("Funicolare Centrale", "Augusteo / Vanvitelli · orari live non disponibili", 40.8384, 14.2484, StationKind.FUNICULAR),
     FixedStation("Funicolare Chiaia", "Parco Margherita / Cimarosa · orari live non disponibili", 40.8371, 14.2367, StationKind.FUNICULAR),
     FixedStation("Funicolare Montesanto", "Montesanto / Morghen · orari live non disponibili", 40.8469, 14.2448, StationKind.FUNICULAR),
@@ -146,7 +143,6 @@ fun NapoliAlertApp() {
     val settingsPrefs = remember { context.getSharedPreferences(PREFS_SETTINGS, Context.MODE_PRIVATE) }
     val scope = rememberCoroutineScope()
 
-    // Tab: 0 = Mappa, 1 = Avvisi, 2 = Preferiti, 3 = Impostazioni
     var tab by remember { mutableIntStateOf(0) }
     var favorites by remember { mutableStateOf(storage.getFavorites()) }
     var globalNotify by remember { mutableStateOf(storage.isGlobalNotificationsEnabled()) }
@@ -169,7 +165,6 @@ fun NapoliAlertApp() {
     var userLocation by remember { mutableStateOf<GeoPoint?>(null) }
     var hasLocationPerm by remember { mutableStateOf(false) }
 
-    // Scala icone in base allo zoom (leggermente più grandi e adattive)
     val zoomScale = remember(mapZoomLevel) {
         (0.75 + (mapZoomLevel - 11.0) * 0.14).coerceIn(0.65, 1.45)
     }
@@ -330,7 +325,7 @@ fun NapoliAlertApp() {
                                         override fun onScroll(event: ScrollEvent?): Boolean = false
                                         override fun onZoom(event: ZoomEvent?): Boolean {
                                             val z = event?.zoomLevel ?: zoomLevelDouble
-                                            if (kotlin.math.abs(z - mapZoomLevel) >= 0.25) {
+                                            if (abs(z - mapZoomLevel) >= 0.25) {
                                                 mapZoomLevel = z
                                             }
                                             return false
@@ -341,7 +336,6 @@ fun NapoliAlertApp() {
                             update = { mapView ->
                                 mapView.overlays.clear()
 
-                                // Fermate Metro L1, L2, L6 e Funicolari
                                 NAPLES_STATIONS.forEach { st ->
                                     val stMarker = Marker(mapView).apply {
                                         position = GeoPoint(st.lat, st.lon)
@@ -358,7 +352,6 @@ fun NapoliAlertApp() {
                                     mapView.overlays.add(stMarker)
                                 }
 
-                                // Puntino blu posizione utente
                                 if (gpsEnabled) {
                                     userLocation?.let { loc ->
                                         val me = Marker(mapView).apply {
@@ -371,13 +364,12 @@ fun NapoliAlertApp() {
                                     }
                                 }
 
-                                // Pullman con freccia direzionale scalata allo zoom
                                 shownBuses.forEach { bus ->
                                     val busLabel = bus.routeName.ifBlank { bus.routeId.ifBlank { "?" } }
                                     val marker = Marker(mapView).apply {
                                         position = GeoPoint(bus.lat, bus.lon)
-                                        title = "Linea \$busLabel"
-                                        snippet = "Aggiornato \${bus.ageSeconds}s fa"
+                                        title = "Linea $busLabel"
+                                        snippet = "Aggiornato ${bus.ageSeconds}s fa"
                                         icon = busArrowIcon
                                         rotation = bus.bearing
                                         setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
@@ -402,7 +394,7 @@ fun NapoliAlertApp() {
                                 scope.launch {
                                     alertsStatus = "Controllo avvisi…"
                                     alerts = withContext(Dispatchers.IO) { AlertsWorker.fetchAllAlerts() }
-                                    alertsStatus = "\${alerts.size} avvisi trovati"
+                                    alertsStatus = "${alerts.size} avvisi trovati"
                                 }
                             }) { Text("Aggiorna") }
                         }
@@ -449,7 +441,7 @@ fun NapoliAlertApp() {
                                         if (alert.eventDate.isNotBlank()) {
                                             Spacer(Modifier.height(2.dp))
                                             Text(
-                                                text = "Data sciopero: \${alert.eventDate}",
+                                                text = "Data sciopero: ${alert.eventDate}",
                                                 style = MaterialTheme.typography.labelSmall,
                                                 fontWeight = FontWeight.SemiBold,
                                                 color = ComposeColor(0xFFC62828)
@@ -458,7 +450,7 @@ fun NapoliAlertApp() {
                                         if (alert.publishedAt.isNotBlank()) {
                                             Spacer(Modifier.height(2.dp))
                                             Text(
-                                                text = "Pubblicato: \${alert.publishedAt}",
+                                                text = "Pubblicato: ${alert.publishedAt}",
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
@@ -493,7 +485,7 @@ fun NapoliAlertApp() {
                             Button(onClick = {
                                 val clean = newBusLine.trim().uppercase()
                                 if (clean.isNotEmpty() && favorites.none { it.label.equals(clean, true) }) {
-                                    val updated = favorites + FavoriteLine("bus-\$clean", clean, LineType.BUS, true)
+                                    val updated = favorites + FavoriteLine("bus-$clean", clean, LineType.BUS, true)
                                     favorites = updated
                                     storage.saveFavorites(updated)
                                     newBusLine = ""
@@ -582,7 +574,7 @@ fun NapoliAlertApp() {
                             Text("Aggiornamento mappa")
                             Box {
                                 OutlinedButton(onClick = { refreshMenuExpanded = true }) {
-                                    Text("\${refreshSeconds} secondi")
+                                    Text("${refreshSeconds} secondi")
                                 }
                                 DropdownMenu(
                                     expanded = refreshMenuExpanded,
@@ -590,7 +582,7 @@ fun NapoliAlertApp() {
                                 ) {
                                     refreshOptions.forEach { sec ->
                                         DropdownMenuItem(
-                                            text = { Text("\$sec secondi") },
+                                            text = { Text("$sec secondi") },
                                             onClick = {
                                                 refreshSeconds = sec
                                                 settingsPrefs.edit().putInt(KEY_REFRESH_SECONDS, sec).apply()
@@ -602,7 +594,7 @@ fun NapoliAlertApp() {
                             }
                         }
 
-                        Divider()
+                        HorizontalDivider()
 
                         Text(
                             text = "Notifiche",
@@ -639,4 +631,194 @@ fun NapoliAlertApp() {
 }
 
 private fun stripUrlsAndHtml(text: String): String {
-    return
+    return text
+        .replace(Regex("(?i)<a\\b[^>]*>(.*?)</a>"), "$1")
+        .replace(Regex("(?i)href\\s*=\\s*[\"'][^\"']*[\"']"), "")
+        .replace(Regex("<[^>]+>"), " ")
+        .replace(Regex("https?://\\S+"), "")
+        .replace(Regex("\\s+"), " ")
+        .trim()
+}
+
+private fun createBlueDotDrawable(context: Context, sizePx: Int): Drawable {
+    val size = sizePx.coerceAtLeast(28)
+    val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bmp)
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    val cx = size / 2f
+    val cy = size / 2f
+
+    paint.color = Color.argb(60, 26, 115, 232)
+    canvas.drawCircle(cx, cy, size * 0.45f, paint)
+
+    paint.color = Color.WHITE
+    canvas.drawCircle(cx, cy, size * 0.24f, paint)
+
+    paint.color = Color.rgb(26, 115, 232)
+    canvas.drawCircle(cx, cy, size * 0.18f, paint)
+
+    return BitmapDrawable(context.resources, bmp)
+}
+
+private fun createBusArrowDrawable(context: Context, sizePx: Int): Drawable {
+    val size = sizePx.coerceAtLeast(24)
+    val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bmp)
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    val cx = size / 2f
+    val cy = size / 2f
+    val r = size * 0.42f
+
+    paint.color = Color.rgb(21, 101, 192)
+    canvas.drawCircle(cx, cy, r, paint)
+
+    paint.style = Paint.Style.STROKE
+    paint.strokeWidth = (size * 0.075f).coerceAtLeast(2f)
+    paint.color = Color.WHITE
+    canvas.drawCircle(cx, cy, r, paint)
+
+    paint.style = Paint.Style.FILL
+    paint.color = Color.WHITE
+    val path = Path().apply {
+        moveTo(cx, cy - size * 0.28f)
+        lineTo(cx + size * 0.20f, cy + size * 0.20f)
+        lineTo(cx, cy + size * 0.08f)
+        lineTo(cx - size * 0.20f, cy + size * 0.20f)
+        close()
+    }
+    canvas.drawPath(path, paint)
+
+    return BitmapDrawable(context.resources, bmp)
+}
+
+private fun createStationDrawable(context: Context, label: String, bgColor: Int, sizePx: Int): Drawable {
+    val size = sizePx.coerceAtLeast(26)
+    val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bmp)
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    val cx = size / 2f
+    val cy = size / 2f
+    val r = size * 0.44f
+
+    paint.color = bgColor
+    canvas.drawCircle(cx, cy, r, paint)
+
+    paint.style = Paint.Style.STROKE
+    paint.strokeWidth = (size * 0.07f).coerceAtLeast(2f)
+    paint.color = Color.WHITE
+    canvas.drawCircle(cx, cy, r, paint)
+
+    paint.style = Paint.Style.FILL
+    paint.color = Color.WHITE
+    paint.textSize = if (label.length > 1) size * 0.39f else size * 0.50f
+    paint.textAlign = Paint.Align.CENTER
+    paint.isFakeBoldText = true
+    val yOffset = (paint.descent() + paint.ascent()) / 2f
+    canvas.drawText(label, cx, cy - yOffset, paint)
+
+    return BitmapDrawable(context.resources, bmp)
+}
+
+@SuppressLint("MissingPermission")
+private fun getLastKnownGeoPoint(context: Context): GeoPoint? {
+    val lm = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+    val providers = listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
+    var best: Location? = null
+    for (p in providers) {
+        try {
+            val l = lm.getLastKnownLocation(p) ?: continue
+            if (best == null || l.accuracy < best.accuracy) best = l
+        } catch (_: SecurityException) { }
+    }
+    return best?.let { GeoPoint(it.latitude, it.longitude) }
+}
+
+private suspend fun fetchGtfsRouteNames(): Map<String, String> = withContext(Dispatchers.IO) {
+    val map = mutableMapOf<String, String>()
+    try {
+        val url = URL("https://proxy.busone.app/anm/gtfs.zip")
+        val conn = (url.openConnection() as HttpURLConnection).apply {
+            connectTimeout = 10000
+            readTimeout = 15000
+            setRequestProperty("X-BusOne-Client", BUSONE_CLIENT)
+            setRequestProperty("X-BusOne-Use", "personal")
+        }
+        ZipInputStream(conn.inputStream).use { zis ->
+            var entry = zis.nextEntry
+            while (entry != null) {
+                if (entry.name.endsWith("routes.txt")) {
+                    val reader = BufferedReader(InputStreamReader(zis))
+                    val header = reader.readLine()?.split(",")?.map { it.trim().removePrefix("\uFEFF") } ?: break
+                    val idIdx = header.indexOf("route_id")
+                    val shortIdx = header.indexOf("route_short_name")
+                    val longIdx = header.indexOf("route_long_name")
+                    reader.forEachLine { line ->
+                        val cols = line.split(",")
+                        val id = cols.getOrNull(idIdx)?.trim()?.trim('"').orEmpty()
+                        val shortName = cols.getOrNull(shortIdx)?.trim()?.trim('"').orEmpty()
+                        val longName = cols.getOrNull(longIdx)?.trim()?.trim('"').orEmpty()
+                        val best = shortName.ifBlank { longName }
+                        if (id.isNotBlank() && best.isNotBlank()) {
+                            map[id] = best
+                        }
+                    }
+                    break
+                }
+                entry = zis.nextEntry
+            }
+        }
+        conn.disconnect()
+    } catch (_: Exception) { }
+    map
+}
+
+private suspend fun fetchLiveBuses(routesMap: Map<String, String>): List<LiveBus> = withContext(Dispatchers.IO) {
+    try {
+        val url = URL("https://proxy.busone.app/anm/gtfs-rt/vehicle-positions.json")
+        val conn = (url.openConnection() as HttpURLConnection).apply {
+            connectTimeout = 8000
+            readTimeout = 8000
+            setRequestProperty("X-BusOne-Client", BUSONE_CLIENT)
+            setRequestProperty("X-BusOne-Use", "personal")
+        }
+        val text = conn.inputStream.bufferedReader().use { it.readText() }
+        conn.disconnect()
+
+        val root = JSONObject(text)
+        val entities = root.optJSONArray("entity") ?: return@withContext emptyList()
+        val nowSec = System.currentTimeMillis() / 1000L
+
+        buildList {
+            for (i in 0 until entities.length()) {
+                val e = entities.getJSONObject(i)
+                val v = e.optJSONObject("vehicle") ?: continue
+                val pos = v.optJSONObject("position") ?: continue
+                val trip = v.optJSONObject("trip")
+                val vehicleMeta = v.optJSONObject("vehicle")
+
+                val vehicleId = vehicleMeta?.optString("id").orEmpty().ifBlank { e.optString("id") }
+                val routeId = trip?.optString("routeId").orEmpty()
+                    .ifBlank { trip?.optString("route_id").orEmpty() }
+                val routeName = routesMap[routeId] ?: routeId
+                val bearing = pos.optDouble("bearing", 0.0).toFloat()
+                val ts = v.optLong("timestamp", e.optLong("timestamp", 0L))
+                val age = if (ts > 0) (nowSec - ts).coerceAtLeast(0) else 9999L
+                if (age <= 180) {
+                    add(
+                        LiveBus(
+                            vehicleId = vehicleId,
+                            routeId = routeId,
+                            routeName = routeName,
+                            lat = pos.optDouble("latitude"),
+                            lon = pos.optDouble("longitude"),
+                            bearing = bearing,
+                            ageSeconds = age
+                        )
+                    )
+                }
+            }
+        }
+    } catch (_: Exception) {
+        emptyList()
+    }
+}
