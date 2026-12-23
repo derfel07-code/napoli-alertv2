@@ -83,7 +83,7 @@ fun NapoliAlertApp() {
     var newBusLine by remember { mutableStateOf("") }
 
     var buses by remember { mutableStateOf<List<LiveBus>>(emptyList()) }
-    var routesMap by remember { mutableStateOf>(emptyMap()) }
+    var routesMap by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var busStatus by remember { mutableStateOf("Caricamento autobus…") }
     var onlyFavoritesBus by remember { mutableStateOf(false) }
 
@@ -111,7 +111,7 @@ fun NapoliAlertApp() {
                 routesMap = fetchGtfsRouteNames()
             }
             buses = fetchLiveBuses(routesMap)
-            busStatus = "\${buses.size} pullman attivi"
+            busStatus = "${buses.size} pullman attivi"
         }
     }
 
@@ -210,7 +210,7 @@ fun NapoliAlertApp() {
                                 val busLabel = bus.routeName.ifBlank { bus.routeId.ifBlank { "?" } }
                                 val marker = Marker(mapView).apply {
                                     position = GeoPoint(bus.lat, bus.lon)
-                                    title = "Linea \$busLabel"
+                                    title = "Linea $busLabel"
                                     snippet = "Matricola: ${bus.displayNumber} · agg. ${bus.ageSeconds}s fa"
                                     setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
                                 }
@@ -244,7 +244,7 @@ fun NapoliAlertApp() {
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "${shownBuses.size} pullman mostrati (su${buses.size} attivi)",
+                                text = "${shownBuses.size} pullman mostrati (su ${buses.size} attivi)",
                                 style = MaterialTheme.typography.bodySmall
                             )
                             Button(onClick = { reloadBuses() }) { Text("Aggiorna") }
@@ -262,7 +262,7 @@ fun NapoliAlertApp() {
                         if (shownBuses.isEmpty()) {
                             Text(
                                 text = if (onlyFavoritesBus) {
-                                    "Nessun pullman attivo al momento per i tuoi preferiti (\${favBusNames.joinToString(", ")})."
+                                    "Nessun pullman attivo al momento per i tuoi preferiti (${favBusNames.joinToString(", ")})."
                                 } else {
                                     "Nessun pullman attivo ricevuto al momento."
                                 },
@@ -275,7 +275,7 @@ fun NapoliAlertApp() {
                                     Card(modifier = Modifier.fillMaxWidth()) {
                                         Column(modifier = Modifier.padding(14.dp)) {
                                             Text(
-                                                text = "Linea \$label",
+                                                text = "Linea $label",
                                                 style = MaterialTheme.typography.titleMedium,
                                                 fontWeight = FontWeight.Bold
                                             )
@@ -303,7 +303,7 @@ fun NapoliAlertApp() {
                                 scope.launch {
                                     alertsStatus = "Controllo avvisi…"
                                     alerts = withContext(Dispatchers.IO) { AlertsWorker.fetchAllAlerts() }
-                                    alertsStatus = "\${alerts.size} avvisi trovati"
+                                    alertsStatus = "${alerts.size} avvisi trovati"
                                 }
                             }) { Text("Aggiorna") }
                         }
@@ -355,7 +355,7 @@ fun NapoliAlertApp() {
                             Button(onClick = {
                                 val clean = newBusLine.trim().uppercase()
                                 if (clean.isNotEmpty() && favorites.none { it.label.equals(clean, true) }) {
-                                    val updated = favorites + FavoriteLine("bus-\$clean", clean, LineType.BUS, true)
+                                    val updated = favorites + FavoriteLine("bus-$clean", clean, LineType.BUS, true)
                                     favorites = updated
                                     storage.saveFavorites(updated)
                                     newBusLine = ""
@@ -440,4 +440,92 @@ private fun getLastKnownGeoPoint(context: Context): GeoPoint? {
     return best?.let { GeoPoint(it.latitude, it.longitude) }
 }
 
-private suspend fun fetchGtfsRouteNames(): Map<String, String> = with
+private suspend fun fetchGtfsRouteNames(): Map<String, String> = withContext(Dispatchers.IO) {
+    val map = mutableMapOf<String, String>()
+    try {
+        val url = URL("https://proxy.busone.app/anm/gtfs.zip")
+        val conn = (url.openConnection() as HttpURLConnection).apply {
+            connectTimeout = 10000
+            readTimeout = 15000
+            setRequestProperty("X-BusOne-Client", BUSONE_CLIENT)
+            setRequestProperty("X-BusOne-Use", "personal")
+        }
+        ZipInputStream(conn.inputStream).use { zis ->
+            var entry = zis.nextEntry
+            while (entry != null) {
+                if (entry.name.endsWith("routes.txt")) {
+                    val reader = BufferedReader(InputStreamReader(zis))
+                    val header = reader.readLine()?.split(",")?.map { it.trim().removePrefix("\uFEFF") } ?: break
+                    val idIdx = header.indexOf("route_id")
+                    val shortIdx = header.indexOf("route_short_name")
+                    val longIdx = header.indexOf("route_long_name")
+                    reader.forEachLine { line ->
+                        val cols = line.split(",")
+                        val id = cols.getOrNull(idIdx)?.trim()?.trim('"').orEmpty()
+                        val shortName = cols.getOrNull(shortIdx)?.trim()?.trim('"').orEmpty()
+                        val longName = cols.getOrNull(longIdx)?.trim()?.trim('"').orEmpty()
+                        val best = shortName.ifBlank { longName }
+                        if (id.isNotBlank() && best.isNotBlank()) {
+                            map[id] = best
+                        }
+                    }
+                    break
+                }
+                entry = zis.nextEntry
+            }
+        }
+        conn.disconnect()
+    } catch (_: Exception) { }
+    map
+}
+
+private suspend fun fetchLiveBuses(routesMap: Map<String, String>): List<LiveBus> = withContext(Dispatchers.IO) {
+    try {
+        val url = URL("https://proxy.busone.app/anm/gtfs-rt/vehicle-positions.json")
+        val conn = (url.openConnection() as HttpURLConnection).apply {
+            connectTimeout = 8000
+            readTimeout = 8000
+            setRequestProperty("X-BusOne-Client", BUSONE_CLIENT)
+            setRequestProperty("X-BusOne-Use", "personal")
+        }
+        val text = conn.inputStream.bufferedReader().use { it.readText() }
+        conn.disconnect()
+
+        val root = JSONObject(text)
+        val entities = root.optJSONArray("entity") ?: return@withContext emptyList()
+        val nowSec = System.currentTimeMillis() / 1000L
+
+        buildList {
+            for (i in 0 until entities.length()) {
+                val e = entities.getJSONObject(i)
+                val v = e.optJSONObject("vehicle") ?: continue
+                val pos = v.optJSONObject("position") ?: continue
+                val trip = v.optJSONObject("trip")
+                val vehicleMeta = v.optJSONObject("vehicle")
+
+                val vehicleId = vehicleMeta?.optString("id").orEmpty().ifBlank { e.optString("id") }
+                val label = vehicleMeta?.optString("label").orEmpty().ifBlank { vehicleId }
+                val routeId = trip?.optString("routeId").orEmpty()
+                    .ifBlank { trip?.optString("route_id").orEmpty() }
+                val routeName = routesMap[routeId] ?: routeId
+                val ts = v.optLong("timestamp", e.optLong("timestamp", 0L))
+                val age = if (ts > 0) (nowSec - ts).coerceAtLeast(0) else 9999L
+                if (age <= 180) {
+                    add(
+                        LiveBus(
+                            vehicleId = vehicleId,
+                            displayNumber = label,
+                            routeId = routeId,
+                            routeName = routeName,
+                            lat = pos.optDouble("latitude"),
+                            lon = pos.optDouble("longitude"),
+                            ageSeconds = age
+                        )
+                    )
+                }
+            }
+        }
+    } catch (_: Exception) {
+        emptyList()
+    }
+}
