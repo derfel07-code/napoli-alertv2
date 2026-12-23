@@ -5,6 +5,13 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.drawable.BitmapDrawable
+import android.graphics.drawable.Drawable
 import android.location.Location
 import android.location.LocationManager
 import android.net.Uri
@@ -14,6 +21,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -21,6 +29,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -68,6 +77,37 @@ class MainActivity : ComponentActivity() {
 
 private const val BUSONE_CLIENT = "Napoli Trasporti Alert; personal-android-app"
 
+private data class FixedStation(
+    val name: String,
+    val info: String,
+    val lat: Double,
+    val lon: Double,
+    val isFunicular: Boolean
+)
+
+private val NAPLES_STATIONS = listOf(
+    // Metro Linea 1 (principali)
+    FixedStation("Metro Garibaldi", "Linea 1 · orari live non disponibili via API", 40.8528, 14.2722, false),
+    FixedStation("Metro Duomo", "Linea 1 · orari live non disponibili via API", 40.8469, 14.2602, false),
+    FixedStation("Metro Università", "Linea 1 · orari live non disponibili via API", 40.8439, 14.2547, false),
+    FixedStation("Metro Municipio", "Linea 1 / 6 · orari live non disponibili via API", 40.8404, 14.2520, false),
+    FixedStation("Metro Toledo", "Linea 1 · orari live non disponibili via API", 40.8415, 14.2491, false),
+    FixedStation("Metro Dante", "Linea 1 · orari live non disponibili via API", 40.8489, 14.2504, false),
+    FixedStation("Metro Museo", "Linea 1 · orari live non disponibili via API", 40.8535, 14.2512, false),
+    FixedStation("Metro Materdei", "Linea 1 · orari live non disponibili via API", 40.8594, 14.2463, false),
+    FixedStation("Metro Vanvitelli", "Linea 1 · orari live non disponibili via API", 40.8442, 14.2314, false),
+    FixedStation("Metro Medaglie d'Oro", "Linea 1 · orari live non disponibili via API", 40.8473, 14.2281, false),
+    // Metro Linea 6
+    FixedStation("Metro Chiaia", "Linea 6 · orari live non disponibili via API", 40.8358, 14.2454, false),
+    FixedStation("Metro Mergellina", "Linea 6 · orari live non disponibili via API", 40.8294, 14.2189, false),
+    FixedStation("Metro Mostra", "Linea 6 · orari live non disponibili via API", 40.8256, 14.1872, false),
+    // Funicolari
+    FixedStation("Funicolare Centrale", "Augusteo / Vanvitelli · orari live non disponibili", 40.8384, 14.2484, true),
+    FixedStation("Funicolare Chiaia", "Parco Margherita / Cimarosa · orari live non disponibili", 40.8371, 14.2367, true),
+    FixedStation("Funicolare Montesanto", "Montesanto / Morghen · orari live non disponibili", 40.8469, 14.2448, true),
+    FixedStation("Funicolare Mergellina", "Mergellina / Manzoni · orari live non disponibili", 40.8277, 14.2179, true)
+)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun NapoliAlertApp() {
@@ -75,7 +115,6 @@ fun NapoliAlertApp() {
     val storage = remember { FavoritesStorage(context) }
     val scope = rememberCoroutineScope()
 
-    // Tab 0 = Mappa (pagina iniziale), 1 = Pullman, 2 = Avvisi, 3 = Preferiti, 4 = Notifiche
     var tab by remember { mutableIntStateOf(0) }
     var favorites by remember { mutableStateOf(storage.getFavorites()) }
     var globalNotify by remember { mutableStateOf(storage.isGlobalNotificationsEnabled()) }
@@ -83,7 +122,7 @@ fun NapoliAlertApp() {
     var newBusLine by remember { mutableStateOf("") }
 
     var buses by remember { mutableStateOf<List<LiveBus>>(emptyList()) }
-    var routesMap by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+    var routesMap by remember { mutableStateOf>(emptyMap()) }
     var busStatus by remember { mutableStateOf("Caricamento autobus…") }
     var onlyFavoritesBus by remember { mutableStateOf(false) }
 
@@ -92,6 +131,10 @@ fun NapoliAlertApp() {
 
     var userLocation by remember { mutableStateOf<GeoPoint?>(null) }
     var hasLocationPerm by remember { mutableStateOf(false) }
+
+    val blueDotIcon = remember { createBlueDotDrawable(context) }
+    val metroIcon = remember { createStationDrawable(context, "M", Color.rgb(211, 47, 47)) }
+    val funicularIcon = remember { createStationDrawable(context, "F", Color.rgb(245, 124, 0)) }
 
     val permsLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -136,6 +179,25 @@ fun NapoliAlertApp() {
         reloadBuses()
     }
 
+    val favBusNames = remember(favorites) {
+        favorites
+            .filter { it.type == LineType.BUS }
+            .map { it.label.trim().uppercase() }
+            .toSet()
+    }
+
+    val shownBuses = remember(buses, onlyFavoritesBus, favBusNames) {
+        if (onlyFavoritesBus && favBusNames.isNotEmpty()) {
+            buses.filter { b ->
+                val name = b.routeName.trim().uppercase()
+                val id = b.routeId.trim().uppercase()
+                favBusNames.contains(name) || favBusNames.contains(id)
+            }
+        } else {
+            buses
+        }
+    }
+
     Scaffold(
         topBar = {
             TopAppBar(title = { Text("Napoli Trasporti Alert") })
@@ -157,86 +219,118 @@ fun NapoliAlertApp() {
         ) {
             when (tab) {
                 0 -> {
-                    val center = userLocation ?: GeoPoint(40.8518, 14.2681) // Default: Napoli centro
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 6.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                    val center = userLocation ?: GeoPoint(40.8518, 14.2681)
+                    Surface(
+                        tonalElevation = 2.dp,
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text(busStatus, style = MaterialTheme.typography.bodySmall)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(onClick = {
-                                if (hasLocationPerm) {
-                                    userLocation = getLastKnownGeoPoint(context)
-                                } else {
-                                    permsLauncher.launch(
-                                        arrayOf(
-                                            Manifest.permission.ACCESS_FINE_LOCATION,
-                                            Manifest.permission.ACCESS_COARSE_LOCATION
-                                        )
-                                    )
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "${shownBuses.size} pullman mostrati (su ${buses.size})",
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    OutlinedButton(onClick = {
+                                        if (hasLocationPerm) {
+                                            userLocation = getLastKnownGeoPoint(context)
+                                        } else {
+                                            permsLauncher.launch(
+                                                arrayOf(
+                                                    Manifest.permission.ACCESS_FINE_LOCATION,
+                                                    Manifest.permission.ACCESS_COARSE_LOCATION
+                                                )
+                                            )
+                                        }
+                                    }) {
+                                        Text("GPS")
+                                    }
+                                    Button(onClick = { reloadBuses() }) {
+                                        Text("Aggiorna")
+                                    }
                                 }
-                            }) {
-                                Text("GPS")
                             }
-                            Button(onClick = { reloadBuses() }) {
-                                Text("Aggiorna")
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("Solo pullman preferiti", style = MaterialTheme.typography.bodySmall)
+                                Switch(checked = onlyFavoritesBus, onCheckedChange = { onlyFavoritesBus = it })
                             }
                         }
                     }
-                    AndroidView(
-                        modifier = Modifier.fillMaxSize(),
-                        factory = { ctx ->
-                            MapView(ctx).apply {
-                                setTileSource(TileSourceFactory.MAPNIK)
-                                setMultiTouchControls(true)
-                                controller.setZoom(14.0)
-                                controller.setCenter(center)
-                            }
-                        },
-                        update = { mapView ->
-                            mapView.overlays.clear()
-                            userLocation?.let { loc ->
-                                val me = Marker(mapView).apply {
-                                    position = loc
-                                    title = "La tua posizione"
-                                    setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .clipToBounds()
+                    ) {
+                        AndroidView(
+                            modifier = Modifier.fillMaxSize(),
+                            factory = { ctx ->
+                                MapView(ctx).apply {
+                                    setTileSource(TileSourceFactory.MAPNIK)
+                                    setMultiTouchControls(true)
+                                    controller.setZoom(14.0)
+                                    controller.setCenter(center)
                                 }
-                                mapView.overlays.add(me)
-                            }
-                            buses.forEach { bus ->
-                                val busLabel = bus.routeName.ifBlank { bus.routeId.ifBlank { "?" } }
-                                val marker = Marker(mapView).apply {
-                                    position = GeoPoint(bus.lat, bus.lon)
-                                    title = "Linea $busLabel"
-                                    snippet = "Matricola: ${bus.displayNumber} · agg. ${bus.ageSeconds}s fa"
-                                    setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+                            },
+                            update = { mapView ->
+                                mapView.overlays.clear()
+
+                                // Fermate Metro e Funicolare
+                                NAPLES_STATIONS.forEach { st ->
+                                    val stMarker = Marker(mapView).apply {
+                                        position = GeoPoint(st.lat, st.lon)
+                                        title = st.name
+                                        snippet = st.info
+                                        icon = if (st.isFunicular) funicularIcon else metroIcon
+                                        setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+                                    }
+                                    mapView.overlays.add(stMarker)
                                 }
-                                mapView.overlays.add(marker)
+
+                                // Puntino blu posizione utente
+                                userLocation?.let { loc ->
+                                    val me = Marker(mapView).apply {
+                                        position = loc
+                                        title = "La tua posizione"
+                                        icon = blueDotIcon
+                                        setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+                                    }
+                                    mapView.overlays.add(me)
+                                }
+
+                                // Pullman con freccia direzionale e senza matricola
+                                shownBuses.forEach { bus ->
+                                    val busLabel = bus.routeName.ifBlank { bus.routeId.ifBlank { "?" } }
+                                    val marker = Marker(mapView).apply {
+                                        position = GeoPoint(bus.lat, bus.lon)
+                                        title = "Linea $busLabel"
+                                        snippet = "Aggiornato ${bus.ageSeconds}s fa"
+                                        icon = createBusArrowDrawable(context)
+                                        rotation = bus.bearing
+                                        setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+                                    }
+                                    mapView.overlays.add(marker)
+                                }
+                                mapView.invalidate()
                             }
-                            mapView.invalidate()
-                        }
-                    )
+                        )
+                    }
                 }
 
                 1 -> {
-                    val favBusNames = favorites
-                        .filter { it.type == LineType.BUS }
-                        .map { it.label.trim().uppercase() }
-                        .toSet()
-
-                    val shownBuses = if (onlyFavoritesBus && favBusNames.isNotEmpty()) {
-                        buses.filter { b ->
-                            val name = b.routeName.trim().uppercase()
-                            val id = b.routeId.trim().uppercase()
-                            favBusNames.contains(name) || favBusNames.contains(id)
-                        }
-                    } else {
-                        buses
-                    }
-
                     Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -262,7 +356,7 @@ fun NapoliAlertApp() {
                         if (shownBuses.isEmpty()) {
                             Text(
                                 text = if (onlyFavoritesBus) {
-                                    "Nessun pullman attivo al momento per i tuoi preferiti (${favBusNames.joinToString(", ")})."
+                                    "Nessun pullman attivo al momento per i preferiti (${favBusNames.joinToString(", ")})."
                                 } else {
                                     "Nessun pullman attivo ricevuto al momento."
                                 },
@@ -280,7 +374,7 @@ fun NapoliAlertApp() {
                                                 fontWeight = FontWeight.Bold
                                             )
                                             Text(
-                                                text = "Matricola mezzo: ${bus.displayNumber} · agg. ${bus.ageSeconds}s fa",
+                                                text = "Aggiornato ${bus.ageSeconds}s fa",
                                                 style = MaterialTheme.typography.bodySmall
                                             )
                                         }
@@ -310,27 +404,29 @@ fun NapoliAlertApp() {
                         Spacer(Modifier.height(10.dp))
                         LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             items(alerts, key = { it.id }) { alert ->
-                                Card(modifier = Modifier.fillMaxWidth()) {
+                                val hasUrl = alert.sourceUrl.startsWith("http")
+                                Card(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .then(
+                                            if (hasUrl) {
+                                                Modifier.clickable {
+                                                    try {
+                                                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(alert.sourceUrl))
+                                                        context.startActivity(intent)
+                                                    } catch (_: Exception) { }
+                                                }
+                                            } else {
+                                                Modifier
+                                            }
+                                        )
+                                ) {
                                     Column(modifier = Modifier.padding(14.dp)) {
                                         Text(alert.title, fontWeight = FontWeight.Bold)
                                         Spacer(Modifier.height(4.dp))
                                         Text(alert.message, style = MaterialTheme.typography.bodySmall)
                                         Spacer(Modifier.height(6.dp))
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Text(alert.source, style = MaterialTheme.typography.labelSmall)
-                                            if (alert.sourceUrl.startsWith("http")) {
-                                                TextButton(onClick = {
-                                                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(alert.sourceUrl))
-                                                    context.startActivity(intent)
-                                                }) {
-                                                    Text("Apri fonte")
-                                                }
-                                            }
-                                        }
+                                        Text(alert.source, style = MaterialTheme.typography.labelSmall)
                                     }
                                 }
                             }
@@ -426,6 +522,89 @@ fun NapoliAlertApp() {
     }
 }
 
+private fun createBlueDotDrawable(context: Context): Drawable {
+    val size = 56
+    val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bmp)
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    val cx = size / 2f
+    val cy = size / 2f
+
+    // Alone azzurro semitrasparente
+    paint.color = Color.argb(60, 26, 115, 232)
+    canvas.drawCircle(cx, cy, size * 0.45f, paint)
+
+    // Bordo bianco
+    paint.color = Color.WHITE
+    canvas.drawCircle(cx, cy, size * 0.24f, paint)
+
+    // Nucleo blu Google Maps
+    paint.color = Color.rgb(26, 115, 232)
+    canvas.drawCircle(cx, cy, size * 0.18f, paint)
+
+    return BitmapDrawable(context.resources, bmp)
+}
+
+private fun createBusArrowDrawable(context: Context): Drawable {
+    val size = 40
+    val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bmp)
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    val cx = size / 2f
+    val cy = size / 2f
+
+    // Cerchio compatto scuro
+    paint.color = Color.rgb(21, 101, 192)
+    canvas.drawCircle(cx, cy, size * 0.42f, paint)
+
+    // Bordo bianco sottile
+    paint.style = Paint.Style.STROKE
+    paint.strokeWidth = 3f
+    paint.color = Color.WHITE
+    canvas.drawCircle(cx, cy, size * 0.42f, paint)
+
+    // Freccia direzionale verso l'alto (ruotata da marker.rotation = bus.bearing)
+    paint.style = Paint.Style.FILL
+    paint.color = Color.WHITE
+    val path = Path().apply {
+        moveTo(cx, cy - 11f)
+        lineTo(cx + 8f, cy + 8f)
+        lineTo(cx, cy + 3f)
+        lineTo(cx - 8f, cy + 8f)
+        close()
+    }
+    canvas.drawPath(path, paint)
+
+    return BitmapDrawable(context.resources, bmp)
+}
+
+private fun createStationDrawable(context: Context, letter: String, bgColor: Int): Drawable {
+    val size = 42
+    val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bmp)
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    val cx = size / 2f
+    val cy = size / 2f
+
+    paint.color = bgColor
+    canvas.drawCircle(cx, cy, size * 0.44f, paint)
+
+    paint.style = Paint.Style.STROKE
+    paint.strokeWidth = 3f
+    paint.color = Color.WHITE
+    canvas.drawCircle(cx, cy, size * 0.44f, paint)
+
+    paint.style = Paint.Style.FILL
+    paint.color = Color.WHITE
+    paint.textSize = 22f
+    paint.textAlign = Paint.Align.CENTER
+    paint.isFakeBoldText = true
+    val yOffset = (paint.descent() + paint.ascent()) / 2f
+    canvas.drawText(letter, cx, cy - yOffset, paint)
+
+    return BitmapDrawable(context.resources, bmp)
+}
+
 @SuppressLint("MissingPermission")
 private fun getLastKnownGeoPoint(context: Context): GeoPoint? {
     val lm = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
@@ -504,21 +683,21 @@ private suspend fun fetchLiveBuses(routesMap: Map<String, String>): List<LiveBus
                 val vehicleMeta = v.optJSONObject("vehicle")
 
                 val vehicleId = vehicleMeta?.optString("id").orEmpty().ifBlank { e.optString("id") }
-                val label = vehicleMeta?.optString("label").orEmpty().ifBlank { vehicleId }
                 val routeId = trip?.optString("routeId").orEmpty()
                     .ifBlank { trip?.optString("route_id").orEmpty() }
                 val routeName = routesMap[routeId] ?: routeId
+                val bearing = pos.optDouble("bearing", 0.0).toFloat()
                 val ts = v.optLong("timestamp", e.optLong("timestamp", 0L))
                 val age = if (ts > 0) (nowSec - ts).coerceAtLeast(0) else 9999L
                 if (age <= 180) {
                     add(
                         LiveBus(
                             vehicleId = vehicleId,
-                            displayNumber = label,
                             routeId = routeId,
                             routeName = routeName,
                             lat = pos.optDouble("latitude"),
                             lon = pos.optDouble("longitude"),
+                            bearing = bearing,
                             ageSeconds = age
                         )
                     )
