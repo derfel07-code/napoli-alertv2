@@ -122,7 +122,7 @@ fun NapoliAlertApp() {
     var newBusLine by remember { mutableStateOf("") }
 
     var buses by remember { mutableStateOf<List<LiveBus>>(emptyList()) }
-    var routesMap by remember { mutableStateOf>(emptyMap()) }
+    var routesMap by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var busStatus by remember { mutableStateOf("Caricamento autobus…") }
     var onlyFavoritesBus by remember { mutableStateOf(false) }
 
