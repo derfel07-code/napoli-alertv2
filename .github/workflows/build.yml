@@ -1,7 +1,3 @@
-name: Check line 157
-run: nl -ba app/src/main/java/com/kurdt89/napoli/alert/MainActivity.kt | sed -n '150,165p'
-
-
 name: Build Android APK
 
 on:
@@ -27,6 +23,9 @@ jobs:
         uses: gradle/actions/setup-gradle@v3
         with:
           gradle-version: '8.7'
+
+      - name: Check line 157
+        run: nl -ba app/src/main/java/com/kurdt89/napoli/alert/MainActivity.kt | sed -n '150,165p'
 
       - name: Build Debug APK
         run: gradle :app:assembleDebug
