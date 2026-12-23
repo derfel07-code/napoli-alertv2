@@ -14,21 +14,21 @@ data class FavoriteLine(
 )
 
 data class LiveBus(
-    val vehicleId: String,        // ID interno del server
-    val displayNumber: String,    // Matricola letta sul pullman (label se presente)
-    val routeId: String,          // ID tecnico della linea
-    val routeName: String,        // Nome reale della linea (es. C16, 151)
+    val vehicleId: String,
+    val routeId: String,
+    val routeName: String,
     val lat: Double,
     val lon: Double,
+    val bearing: Float = 0f,
     val ageSeconds: Long
 )
 
 data class TransportAlert(
     val id: String,
-    val type: String,             // "sciopero", "metro", "funicolari", "bus"
+    val type: String,
     val title: String,
     val message: String,
-    val status: String,           // "in-corso", "programmato", "risolto", "avviso"
+    val status: String,
     val source: String,
-    val sourceUrl: String = ""    // Link cliccabile alla fonte
+    val sourceUrl: String = ""
 )
