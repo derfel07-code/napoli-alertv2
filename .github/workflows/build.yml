@@ -1,3 +1,7 @@
+- name: Check line 157
+  run: nl -ba app/src/main/java/com/kurdt89/napoli/alert/MainActivity.kt | sed -n '150,165p'
+
+
 name: Build Android APK
 
 on:
