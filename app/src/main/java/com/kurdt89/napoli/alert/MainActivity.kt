@@ -154,7 +154,7 @@ fun NapoliAlertApp() {
     var refreshMenuExpanded by remember { mutableStateOf(false) }
 
     var buses by remember { mutableStateOf<List<LiveBus>>(emptyList()) }
-    var routesMap by remember { mutableStateOf>(emptyMap()) }
+    var routesMap by remember { mutableStateOf(emptyMap<String, String>()) }
     var onlyFavoritesBus by remember { mutableStateOf(false) }
     var mapZoomLevel by remember { mutableDoubleStateOf(13.5) }
 
