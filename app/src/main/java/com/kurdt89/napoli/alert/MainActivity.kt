@@ -91,12 +91,14 @@ fun NapoliAlertApp() {
     var alertsStatus by remember { mutableStateOf("Tocca Aggiorna per controllare") }
 
     var userLocation by remember { mutableStateOf<GeoPoint?>(null) }
+    var hasLocationPerm by remember { mutableStateOf(false) }
 
     val permsLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { results ->
         val locGranted = results[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
             results[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+        hasLocationPerm = locGranted
         if (locGranted) {
             userLocation = getLastKnownGeoPoint(context)
         }
@@ -109,15 +111,16 @@ fun NapoliAlertApp() {
                 routesMap = fetchGtfsRouteNames()
             }
             buses = fetchLiveBuses(routesMap)
-            busStatus = "${buses.size} pullman attivi"
+            busStatus = "\${buses.size} pullman attivi"
         }
     }
 
     LaunchedEffect(Unit) {
         val needed = mutableListOf<String>()
-        if (ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION)
-            != PackageManager.PERMISSION_GRANTED
-        ) {
+        val fineOk = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        val coarseOk = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        hasLocationPerm = fineOk || coarseOk
+        if (!hasLocationPerm) {
             needed.add(Manifest.permission.ACCESS_FINE_LOCATION)
             needed.add(Manifest.permission.ACCESS_COARSE_LOCATION)
         } else {
@@ -164,7 +167,18 @@ fun NapoliAlertApp() {
                     ) {
                         Text(busStatus, style = MaterialTheme.typography.bodySmall)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(onClick = { userLocation = getLastKnownGeoPoint(context) }) {
+                            OutlinedButton(onClick = {
+                                if (hasLocationPerm) {
+                                    userLocation = getLastKnownGeoPoint(context)
+                                } else {
+                                    permsLauncher.launch(
+                                        arrayOf(
+                                            Manifest.permission.ACCESS_FINE_LOCATION,
+                                            Manifest.permission.ACCESS_COARSE_LOCATION
+                                        )
+                                    )
+                                }
+                            }) {
                                 Text("GPS")
                             }
                             Button(onClick = { reloadBuses() }) {
@@ -195,7 +209,7 @@ fun NapoliAlertApp() {
                             buses.forEach { bus ->
                                 val marker = Marker(mapView).apply {
                                     position = GeoPoint(bus.lat, bus.lon)
-                                    title = "Linea ${bus.routeName.ifBlank { bus.routeId.ifBlank { "?" } }}"
+                                    title = "Linea \${bus.routeName.ifBlank { bus.routeId.ifBlank { "?" } }}"
                                     snippet = "Matricola: ${bus.displayNumber} · agg. ${bus.ageSeconds}s fa"
                                     setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
                                 }
@@ -229,7 +243,7 @@ fun NapoliAlertApp() {
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "${shownBuses.size} pullman mostrati (su ${buses.size} attivi)",
+                                text = "${shownBuses.size} pullman mostrati (su${buses.size} attivi)",
                                 style = MaterialTheme.typography.bodySmall
                             )
                             Button(onClick = { reloadBuses() }) { Text("Aggiorna") }
@@ -247,7 +261,7 @@ fun NapoliAlertApp() {
                         if (shownBuses.isEmpty()) {
                             Text(
                                 text = if (onlyFavoritesBus) {
-                                    "Nessun pullman attivo al momento per i tuoi preferiti (${favBusNames.joinToString(", ")})."
+                                    "Nessun pullman attivo al momento per i tuoi preferiti (\${favBusNames.joinToString(", ")})."
                                 } else {
                                     "Nessun pullman attivo ricevuto al momento."
                                 },
@@ -260,282 +274,3 @@ fun NapoliAlertApp() {
                                     Card(modifier = Modifier.fillMaxWidth()) {
                                         Column(modifier = Modifier.padding(14.dp)) {
                                             Text(
-                                                text = "Linea $label",
-                                                style = MaterialTheme.typography.titleMedium,
-                                                fontWeight = FontWeight.Bold
-                                            )
-                                            Text(
-                                                text = "Matricola mezzo: ${bus.displayNumber} · agg. ${bus.ageSeconds}s fa",
-                                                style = MaterialTheme.typography.bodySmall
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                2 -> {
-                    Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(alertsStatus, style = MaterialTheme.typography.bodySmall)
-                            Button(onClick = {
-                                scope.launch {
-                                    alertsStatus = "Controllo avvisi…"
-                                    alerts = fetchAlertsInApp()
-                                    alertsStatus = "${alerts.size} avvisi trovati"
-                                }
-                            }) { Text("Aggiorna") }
-                        }
-                        Spacer(Modifier.height(10.dp))
-                        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            items(alerts, key = { it.id }) { alert ->
-                                Card(modifier = Modifier.fillMaxWidth()) {
-                                    Column(modifier = Modifier.padding(14.dp)) {
-                                        Text(alert.title, fontWeight = FontWeight.Bold)
-                                        Spacer(Modifier.height(4.dp))
-                                        Text(alert.message, style = MaterialTheme.typography.bodySmall)
-                                        Spacer(Modifier.height(6.dp))
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Text(alert.source, style = MaterialTheme.typography.labelSmall)
-                                            if (alert.sourceUrl.startsWith("http")) {
-                                                TextButton(onClick = {
-                                                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(alert.sourceUrl))
-                                                    context.startActivity(intent)
-                                                }) {
-                                                    Text("Apri fonte")
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                3 -> {
-                    Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            OutlinedTextField(
-                                value = newBusLine,
-                                onValueChange = { newBusLine = it },
-                                label = { Text("Aggiungi linea bus (es. C16)") },
-                                modifier = Modifier.weight(1f),
-                                singleLine = true
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Button(onClick = {
-                                val clean = newBusLine.trim().uppercase()
-                                if (clean.isNotEmpty() && favorites.none { it.label.equals(clean, true) }) {
-                                    val updated = favorites + FavoriteLine("bus-$clean", clean, LineType.BUS, true)
-                                    favorites = updated
-                                    storage.saveFavorites(updated)
-                                    newBusLine = ""
-                                }
-                            }) { Text("Aggiungi") }
-                        }
-                        Spacer(Modifier.height(12.dp))
-                        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            items(favorites, key = { it.id }) { fav ->
-                                Card(modifier = Modifier.fillMaxWidth()) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(12.dp),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Column {
-                                            Text(fav.label, fontWeight = FontWeight.Bold)
-                                            Text(fav.type.label, style = MaterialTheme.typography.bodySmall)
-                                        }
-                                        Switch(
-                                            checked = fav.notifyEnabled,
-                                            onCheckedChange = { enabled ->
-                                                val updated = favorites.map {
-                                                    if (it.id == fav.id) it.copy(notifyEnabled = enabled) else it
-                                                }
-                                                favorites = updated
-                                                storage.saveFavorites(updated)
-                                            }
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                4 -> {
-                    Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text("Notifiche globali", fontWeight = FontWeight.Bold)
-                            Switch(checked = globalNotify, onCheckedChange = {
-                                globalNotify = it
-                                storage.setGlobalNotificationsEnabled(it)
-                            })
-                        }
-                        Spacer(Modifier.height(8.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text("Avvisa su tutti gli scioperi ANM/TPL")
-                            Switch(checked = notifyAllStrikes, onCheckedChange = {
-                                notifyAllStrikes = it
-                                storage.setNotifyAllStrikes(it)
-                            })
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@SuppressLint("MissingPermission")
-private fun getLastKnownGeoPoint(context: Context): GeoPoint? {
-    val lm = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
-    val providers = listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
-    var best: Location? = null
-    for (p in providers) {
-        try {
-            val l = lm.getLastKnownLocation(p) ?: continue
-            if (best == null || l.accuracy < best.accuracy) best = l
-        } catch (_: SecurityException) { }
-    }
-    return best?.let { GeoPoint(it.latitude, it.longitude) }
-}
-
-private suspend fun fetchGtfsRouteNames(): Map<String, String> = withContext(Dispatchers.IO) {
-    val map = mutableMapOf<String, String>()
-    try {
-        val url = URL("https://proxy.busone.app/anm/gtfs.zip")
-        val conn = (url.openConnection() as HttpURLConnection).apply {
-            connectTimeout = 10000
-            readTimeout = 15000
-            setRequestProperty("X-BusOne-Client", BUSONE_CLIENT)
-            setRequestProperty("X-BusOne-Use", "personal")
-        }
-        ZipInputStream(conn.inputStream).use { zis ->
-            var entry = zis.nextEntry
-            while (entry != null) {
-                if (entry.name.endsWith("routes.txt")) {
-                    val reader = BufferedReader(InputStreamReader(zis))
-                    val header = reader.readLine()?.split(",")?.map { it.trim().removePrefix("\uFEFF") } ?: break
-                    val idIdx = header.indexOf("route_id")
-                    val shortIdx = header.indexOf("route_short_name")
-                    val longIdx = header.indexOf("route_long_name")
-                    reader.forEachLine { line ->
-                        val cols = line.split(",")
-                        val id = cols.getOrNull(idIdx)?.trim()?.trim('"').orEmpty()
-                        val shortName = cols.getOrNull(shortIdx)?.trim()?.trim('"').orEmpty()
-                        val longName = cols.getOrNull(longIdx)?.trim()?.trim('"').orEmpty()
-                        val best = shortName.ifBlank { longName }
-                        if (id.isNotBlank() && best.isNotBlank()) {
-                            map[id] = best
-                        }
-                    }
-                    break
-                }
-                entry = zis.nextEntry
-            }
-        }
-        conn.disconnect()
-    } catch (_: Exception) { }
-    map
-}
-
-private suspend fun fetchLiveBuses(routesMap: Map<String, String>): List<LiveBus> = withContext(Dispatchers.IO) {
-    try {
-        val url = URL("https://proxy.busone.app/anm/gtfs-rt/vehicle-positions.json")
-        val conn = (url.openConnection() as HttpURLConnection).apply {
-            connectTimeout = 8000
-            readTimeout = 8000
-            setRequestProperty("X-BusOne-Client", BUSONE_CLIENT)
-            setRequestProperty("X-BusOne-Use", "personal")
-        }
-        val text = conn.inputStream.bufferedReader().use { it.readText() }
-        conn.disconnect()
-
-        val root = JSONObject(text)
-        val entities = root.optJSONArray("entity") ?: return@withContext emptyList()
-        val nowSec = System.currentTimeMillis() / 1000L
-
-        buildList {
-            for (i in 0 until entities.length()) {
-                val e = entities.getJSONObject(i)
-                val v = e.optJSONObject("vehicle") ?: continue
-                val pos = v.optJSONObject("position") ?: continue
-                val trip = v.optJSONObject("trip")
-                val vehicleMeta = v.optJSONObject("vehicle")
-
-                val vehicleId = vehicleMeta?.optString("id").orEmpty().ifBlank { e.optString("id") }
-                val label = vehicleMeta?.optString("label").orEmpty().ifBlank { vehicleId }
-                val routeId = trip?.optString("routeId").orEmpty()
-                    .ifBlank { trip?.optString("route_id").orEmpty() }
-                val routeName = routesMap[routeId] ?: routeId
-                val ts = v.optLong("timestamp", e.optLong("timestamp", 0L))
-                val age = if (ts > 0) (nowSec - ts).coerceAtLeast(0) else 9999L
-                if (age <= 180) {
-                    add(
-                        LiveBus(
-                            vehicleId = vehicleId,
-                            displayNumber = label,
-                            routeId = routeId,
-                            routeName = routeName,
-                            lat = pos.optDouble("latitude"),
-                            lon = pos.optDouble("longitude"),
-                            ageSeconds = age
-                        )
-                    )
-                }
-            }
-        }
-    } catch (_: Exception) {
-        emptyList()
-    }
-}
-
-private suspend fun fetchAlertsInApp(): List<TransportAlert> = withContext(Dispatchers.IO) {
-    // Richiama la funzione pubblica di parsing già presente in AlertsWorker.kt se esposta,
-    // oppure restituisce i link cliccabili diretti verso le fonti ufficiali in caso di assenza di feed.
-    listOf(
-        TransportAlert(
-            id = "mit-official",
-            type = "sciopero",
-            title = "Prospetto scioperi MIT",
-            message = "Consulta gli scioperi ufficiali del trasporto pubblico locale.",
-            status = "avviso",
-            source = "MIT · fonte ufficiale",
-            sourceUrl = "https://scioperi.mit.gov.it/mit2/public/scioperi"
-        ),
-        TransportAlert(
-            id = "anm-official",
-            type = "metro",
-            title = "Avvisi ufficiali ANM",
-            message = "Controlla comunicati su Metro Linea 1/6, Funicolari e bus ANM.",
-            status = "avviso",
-            source = "ANM · sito ufficiale",
-            sourceUrl = "https://www.anm.it/s/?language=it"
-        )
-    )
-}
